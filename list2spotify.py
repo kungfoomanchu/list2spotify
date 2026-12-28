@@ -11,7 +11,7 @@ Commands:
     match INPUT.tsv OUTPUT.tsv     search Spotify for every album
     checklist RESULTS.tsv OUT.md "Title"
                                    write a markdown checklist with Spotify links
-    build RESULTS.tsv "Playlist name" [--public] [--into PLAYLIST_ID]
+    build RESULTS.tsv "Playlist name" [--public] [--description TEXT] [--into PLAYLIST_ID]
                                    create a NEW playlist and add every track of
                                    every FOUND album (CHECK/NOT_FOUND are skipped).
                                    --into resumes an interrupted build of the same list.
@@ -100,7 +100,10 @@ def score(want_artist, want_album, cand):
     want_artists = [a.strip() for a in re.split(r"\s*/\s*|,", want_artist) if a.strip()]
     cand_artists = [a["name"] for a in cand["artists"]]
     artist_ok = any(sim(w, c) > 0.85 or norm(c) in norm(w) or norm(w) in norm(c)
-                    for w in want_artists for c in cand_artists if norm(c))
+                    for w in want_artists for c in cand_artists if norm(c) and norm(w))
+    # names made only of symbols or non-Latin letters (e.g. "@") normalize to nothing; compare them as written
+    if not artist_ok:
+        artist_ok = any(not norm(w) and w.casefold() == c.casefold() for w in want_artists for c in cand_artists)
     # classical: album artist is often the composer, who is named in the title
     if not artist_ok:
         artist_ok = any(norm(c).split()[-1] in norm(want_album).split() for c in cand_artists if norm(c))
@@ -183,7 +186,7 @@ def playlist_uris(pid):
     return uris
 
 
-def cmd_build(results, name, public=False, into=None):
+def cmd_build(results, name, public=False, into=None, description=None):
     rows = list(csv.DictReader(open(results, encoding="utf-8"), delimiter="\t"))
     sections = list(dict.fromkeys(r["section"] for r in rows))
     uris = []
@@ -208,7 +211,7 @@ def cmd_build(results, name, public=False, into=None):
             if any(p and p["name"] == name for p in page["items"]):
                 sys.exit(f"A playlist named {name!r} already exists; pick another name. Nothing was changed.")
             url = page.get("next")
-        pid = call("POST", "/me/playlists", {"name": name, "public": public, "description":
+        pid = call("POST", "/me/playlists", {"name": name, "public": public, "description": description or
                    f"{sum(r['status'] == 'FOUND' for r in rows)} albums. Made with list2spotify."})["id"]
     # Spotify sometimes ignores "public" on create, so set it explicitly
     call("PUT", f"/playlists/{pid}", {"public": public})
@@ -242,7 +245,8 @@ if __name__ == "__main__":
         cmd_match(a[1], a[2])
     elif a[:1] == ["build"] and len(a) >= 3:
         into = a[a.index("--into") + 1] if "--into" in a else None
-        cmd_build(a[1], a[2], public="--public" in a, into=into)
+        desc = a[a.index("--description") + 1] if "--description" in a else None
+        cmd_build(a[1], a[2], public="--public" in a, into=into, description=desc)
     elif a[:1] == ["checklist"] and len(a) == 4:
         cmd_checklist(a[1], a[2], a[3])
     else:

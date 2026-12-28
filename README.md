@@ -57,6 +57,8 @@ The token is stored at `~/.config/list2spotify/token.json` (override with
    python3 list2spotify.py build lists/<name>/matched.tsv "Playlist name"
    ```
 
+   Add `--public` for a public playlist, and `--description "text"` to set its description.
+
 ## Matching rules
 
 - Prefers the standard edition over deluxe, expanded or remastered versions, and skips instrumental versions.
