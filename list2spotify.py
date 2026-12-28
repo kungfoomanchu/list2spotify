@@ -2,16 +2,17 @@
 """Turn a list of albums into a Spotify playlist.
 
 Input: a TSV file, one album per line:
-    artist <TAB> album [<TAB> section [<TAB> spotify_album_id]]
+    artist <TAB> album [<TAB> section [<TAB> spotify_album_id [<TAB> disc]]]
   - section: optional label (e.g. "main", "classical"); sections are kept in the
     order they first appear, so put the ones you want last at the bottom.
   - spotify_album_id: optional manual override when search picks wrong.
+  - disc: optional disc number; only that disc's tracks are added.
 
 Commands:
     match INPUT.tsv OUTPUT.tsv     search Spotify for every album
     checklist RESULTS.tsv OUT.md "Title"
                                    write a markdown checklist with Spotify links
-    build RESULTS.tsv "Playlist name" [--public] [--into PLAYLIST_ID]
+    build RESULTS.tsv "Playlist name" [--public] [--description TEXT] [--into PLAYLIST_ID]
                                    create a NEW playlist and add every track of
                                    every FOUND album (CHECK/NOT_FOUND are skipped).
                                    --into resumes an interrupted build of the same list.
@@ -100,7 +101,10 @@ def score(want_artist, want_album, cand):
     want_artists = [a.strip() for a in re.split(r"\s*/\s*|,", want_artist) if a.strip()]
     cand_artists = [a["name"] for a in cand["artists"]]
     artist_ok = any(sim(w, c) > 0.85 or norm(c) in norm(w) or norm(w) in norm(c)
-                    for w in want_artists for c in cand_artists if norm(c))
+                    for w in want_artists for c in cand_artists if norm(c) and norm(w))
+    # names made only of symbols or non-Latin letters (e.g. "@") normalize to nothing; compare them as written
+    if not artist_ok:
+        artist_ok = any(not norm(w) and w.casefold() == c.casefold() for w in want_artists for c in cand_artists)
     # classical: album artist is often the composer, who is named in the title
     if not artist_ok:
         artist_ok = any(norm(c).split()[-1] in norm(want_album).split() for c in cand_artists if norm(c))
@@ -147,6 +151,7 @@ def cmd_match(inp, out):
         artist, album = r[0], r[1]
         section = r[2] if len(r) > 2 and r[2] else "main"
         override = r[3] if len(r) > 3 and r[3] else ""
+        disc = r[4].strip() if len(r) > 4 else ""
         if override:
             c = call("GET", f"/albums/{override}")
             status = "FOUND"
@@ -155,21 +160,21 @@ def cmd_match(inp, out):
         row = [artist, album, section, status]
         if c:
             row += [c["id"], c["name"], ", ".join(a["name"] for a in c["artists"]),
-                    c.get("release_date", ""), str(c.get("total_tracks", "")), c["external_urls"]["spotify"]]
+                    c.get("release_date", ""), str(c.get("total_tracks", "")), c["external_urls"]["spotify"], disc]
         res.append(row)
         print(f"{status:9} {artist} — {album}" + (f"  =>  {row[5]} ({row[7]})" if c else ""), flush=True)
     with open(out, "w", encoding="utf-8", newline="") as f:
         f.write("\t".join(["artist", "album", "section", "status", "album_id", "spotify_name",
-                           "spotify_artists", "release_date", "tracks", "url"]) + "\n")
+                           "spotify_artists", "release_date", "tracks", "url", "disc"]) + "\n")
         csv.writer(f, delimiter="\t", lineterminator="\n").writerows(res)
 
 
 # ---------------------------------------------------------------- playlist
-def album_tracks(album_id):
+def album_tracks(album_id, disc=None):
     uris, url = [], f"{API}/albums/{album_id}/tracks?limit=50"
     while url:
         page = call("GET", url)
-        uris += [t["uri"] for t in page["items"]]
+        uris += [t["uri"] for t in page["items"] if not disc or t["disc_number"] == int(disc)]
         url = page.get("next")
     return uris
 
@@ -183,14 +188,14 @@ def playlist_uris(pid):
     return uris
 
 
-def cmd_build(results, name, public=False, into=None):
+def cmd_build(results, name, public=False, into=None, description=None):
     rows = list(csv.DictReader(open(results, encoding="utf-8"), delimiter="\t"))
     sections = list(dict.fromkeys(r["section"] for r in rows))
     uris = []
     for sec in sections:
         for r in rows:
             if r["section"] == sec and r["status"] == "FOUND":
-                uris += album_tracks(r["album_id"])
+                uris += album_tracks(r["album_id"], r.get("disc"))
     skipped = [f'{r["artist"]} — {r["album"]} ({r["status"]})' for r in rows if r["status"] != "FOUND"]
     if into:
         # resume an interrupted build: the playlist must already hold a prefix of this exact list
@@ -208,7 +213,7 @@ def cmd_build(results, name, public=False, into=None):
             if any(p and p["name"] == name for p in page["items"]):
                 sys.exit(f"A playlist named {name!r} already exists; pick another name. Nothing was changed.")
             url = page.get("next")
-        pid = call("POST", "/me/playlists", {"name": name, "public": public, "description":
+        pid = call("POST", "/me/playlists", {"name": name, "public": public, "description": description or
                    f"{sum(r['status'] == 'FOUND' for r in rows)} albums. Made with list2spotify."})["id"]
     # Spotify sometimes ignores "public" on create, so set it explicitly
     call("PUT", f"/playlists/{pid}", {"public": public})
@@ -242,7 +247,8 @@ if __name__ == "__main__":
         cmd_match(a[1], a[2])
     elif a[:1] == ["build"] and len(a) >= 3:
         into = a[a.index("--into") + 1] if "--into" in a else None
-        cmd_build(a[1], a[2], public="--public" in a, into=into)
+        desc = a[a.index("--description") + 1] if "--description" in a else None
+        cmd_build(a[1], a[2], public="--public" in a, into=into, description=desc)
     elif a[:1] == ["checklist"] and len(a) == 4:
         cmd_checklist(a[1], a[2], a[3])
     else:
