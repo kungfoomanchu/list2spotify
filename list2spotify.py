@@ -16,6 +16,9 @@ Commands:
                                    create a NEW playlist and add every track of
                                    every FOUND album (CHECK/NOT_FOUND are skipped).
                                    --into resumes an interrupted build of the same list.
+    topup RESULTS.tsv PLAYLIST_ID [--dry-run]
+                                   append FOUND albums the playlist doesn't have yet,
+                                   for source lists that keep growing.
 
 Safety: this program only creates playlists and adds tracks. It contains no
 code that deletes, unfollows, or removes anything, and `build` refuses to run if
@@ -225,6 +228,50 @@ def cmd_build(results, name, public=False, into=None, description=None):
         print("Skipped:\n  " + "\n  ".join(skipped))
 
 
+def playlist_albums(pid):
+    """Return {album_id: (name, [artist names])} for everything in the playlist, and its track URIs."""
+    albums, uris = {}, set()
+    want = "uri,album(id,name,artists(name))"
+    url = f"{API}/playlists/{pid}/items?limit=100&fields=next,items(track({want}),item({want}))"
+    while url:
+        page = call("GET", url)
+        for it in page["items"]:
+            t = it.get("item") or it.get("track") or {}
+            uris.add(t.get("uri"))
+            a = t.get("album") or {}
+            if a.get("id"):
+                albums[a["id"]] = (a["name"], [x["name"] for x in a.get("artists", [])])
+        url = page.get("next")
+    return albums, uris
+
+
+def cmd_topup(results, pid, dry_run=False):
+    """Append FOUND albums the playlist doesn't have yet. Never removes or reorders."""
+    rows = list(csv.DictReader(open(results, encoding="utf-8"), delimiter="\t"))
+    albums, have = playlist_albums(pid)
+    # compare names too, so another edition of an album already there isn't added again
+    names = {(norm(EDITION.sub("", n)), norm(a)) for n, artists in albums.values() for a in artists}
+    new = []
+    for r in rows:
+        if r["status"] != "FOUND" or r["album_id"] in albums:
+            continue
+        title = norm(EDITION.sub("", r["spotify_name"]))
+        if any((title, norm(a)) in names for a in r["spotify_artists"].split(", ")):
+            continue
+        uris = [u for u in album_tracks(r["album_id"], r.get("disc")) if u not in have]
+        if uris:
+            new.append((r, uris))
+    for r, uris in new:
+        print(f'{"would add" if dry_run else "adding"}: {r["artist"]} — {r["album"]} ({len(uris)} tracks)', flush=True)
+        if not dry_run:
+            for i in range(0, len(uris), 100):
+                call("POST", f"/playlists/{pid}/items", {"uris": uris[i:i + 100]})
+    print(f"{len(new)} new album(s). https://open.spotify.com/playlist/{pid}")
+    skipped = [f'{r["artist"]} — {r["album"]} ({r["status"]})' for r in rows if r["status"] != "FOUND"]
+    if skipped:
+        print("Skipped:\n  " + "\n  ".join(skipped))
+
+
 def cmd_checklist(results, out, title):
     rows = list(csv.DictReader(open(results, encoding="utf-8"), delimiter="\t"))
     lines = [f"# {title}\n"]
@@ -249,6 +296,8 @@ if __name__ == "__main__":
         into = a[a.index("--into") + 1] if "--into" in a else None
         desc = a[a.index("--description") + 1] if "--description" in a else None
         cmd_build(a[1], a[2], public="--public" in a, into=into, description=desc)
+    elif a[:1] == ["topup"] and len(a) >= 3:
+        cmd_topup(a[1], a[2], dry_run="--dry-run" in a)
     elif a[:1] == ["checklist"] and len(a) == 4:
         cmd_checklist(a[1], a[2], a[3])
     else:

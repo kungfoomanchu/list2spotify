@@ -60,6 +60,17 @@ The token is stored at `~/.config/list2spotify/token.json` (override with
 
    Add `--public` for a public playlist, and `--description "text"` to set its description.
 
+## Top up a playlist when its list changes
+
+Update `albums.tsv`, run `match` again, then:
+
+```bash
+python3 list2spotify.py topup lists/<name>/matched.tsv PLAYLIST_ID --dry-run
+```
+
+Drop `--dry-run` to add the albums. New albums go at the end; albums that left the
+list stay in the playlist, and nothing is reordered.
+
 ## Matching rules
 
 - Prefers the standard edition over deluxe, expanded or remastered versions, and skips instrumental versions.
