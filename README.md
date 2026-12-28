@@ -30,12 +30,13 @@ The token is stored at `~/.config/list2spotify/token.json` (override with
 1. Create `lists/<name>/albums.tsv`, one album per line, tab-separated:
 
    ```
-   artist <TAB> album <TAB> section <TAB> spotify_album_id
+   artist <TAB> album <TAB> section <TAB> spotify_album_id <TAB> disc
    ```
 
-   `section` (e.g. `main`, `Classical & Opera`) and `spotify_album_id` are optional.
+   `section` (e.g. `main`, `Classical & Opera`) `spotify_album_id` and `disc` are optional.
    Sections appear in the playlist in the order they first appear in the file. Use
-   `spotify_album_id` only to pin an album the search gets wrong.
+   `spotify_album_id` only to pin an album the search gets wrong,
+   and `disc` to add just one disc (e.g. a DJ mix without its unmixed bonus disc).
 
 2. Match the albums on Spotify:
 

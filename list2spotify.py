@@ -2,10 +2,11 @@
 """Turn a list of albums into a Spotify playlist.
 
 Input: a TSV file, one album per line:
-    artist <TAB> album [<TAB> section [<TAB> spotify_album_id]]
+    artist <TAB> album [<TAB> section [<TAB> spotify_album_id [<TAB> disc]]]
   - section: optional label (e.g. "main", "classical"); sections are kept in the
     order they first appear, so put the ones you want last at the bottom.
   - spotify_album_id: optional manual override when search picks wrong.
+  - disc: optional disc number; only that disc's tracks are added.
 
 Commands:
     match INPUT.tsv OUTPUT.tsv     search Spotify for every album
@@ -150,6 +151,7 @@ def cmd_match(inp, out):
         artist, album = r[0], r[1]
         section = r[2] if len(r) > 2 and r[2] else "main"
         override = r[3] if len(r) > 3 and r[3] else ""
+        disc = r[4].strip() if len(r) > 4 else ""
         if override:
             c = call("GET", f"/albums/{override}")
             status = "FOUND"
@@ -158,21 +160,21 @@ def cmd_match(inp, out):
         row = [artist, album, section, status]
         if c:
             row += [c["id"], c["name"], ", ".join(a["name"] for a in c["artists"]),
-                    c.get("release_date", ""), str(c.get("total_tracks", "")), c["external_urls"]["spotify"]]
+                    c.get("release_date", ""), str(c.get("total_tracks", "")), c["external_urls"]["spotify"], disc]
         res.append(row)
         print(f"{status:9} {artist} — {album}" + (f"  =>  {row[5]} ({row[7]})" if c else ""), flush=True)
     with open(out, "w", encoding="utf-8", newline="") as f:
         f.write("\t".join(["artist", "album", "section", "status", "album_id", "spotify_name",
-                           "spotify_artists", "release_date", "tracks", "url"]) + "\n")
+                           "spotify_artists", "release_date", "tracks", "url", "disc"]) + "\n")
         csv.writer(f, delimiter="\t", lineterminator="\n").writerows(res)
 
 
 # ---------------------------------------------------------------- playlist
-def album_tracks(album_id):
+def album_tracks(album_id, disc=None):
     uris, url = [], f"{API}/albums/{album_id}/tracks?limit=50"
     while url:
         page = call("GET", url)
-        uris += [t["uri"] for t in page["items"]]
+        uris += [t["uri"] for t in page["items"] if not disc or t["disc_number"] == int(disc)]
         url = page.get("next")
     return uris
 
@@ -193,7 +195,7 @@ def cmd_build(results, name, public=False, into=None, description=None):
     for sec in sections:
         for r in rows:
             if r["section"] == sec and r["status"] == "FOUND":
-                uris += album_tracks(r["album_id"])
+                uris += album_tracks(r["album_id"], r.get("disc"))
     skipped = [f'{r["artist"]} — {r["album"]} ({r["status"]})' for r in rows if r["status"] != "FOUND"]
     if into:
         # resume an interrupted build: the playlist must already hold a prefix of this exact list
